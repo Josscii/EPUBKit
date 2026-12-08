@@ -6,8 +6,8 @@
 //  Copyright © 2018 Witek Bobrowski. All rights reserved.
 //
 
-import Foundation
 import AEXML
+import Foundation
 
 /// Protocol defining the interface for parsing EPUB table of contents (NCX) elements.
 ///
@@ -19,6 +19,7 @@ protocol EPUBTableOfContentsParser {
     /// - Parameter xmlElement: The root XML element of the NCX document.
     /// - Returns: An `EPUBTableOfContents` object containing the parsed navigation hierarchy.
     func parse(_ xmlElement: AEXMLElement) -> EPUBTableOfContents
+    func parse(navtocUrl: URL) throws -> EPUBTableOfContents
 }
 
 /// Concrete implementation of `EPUBTableOfContentsParser` that parses NCX navigation files.
@@ -56,7 +57,6 @@ protocol EPUBTableOfContentsParser {
 /// The NCX specification is part of the DAISY Digital Talking Book standard and provides
 /// a structured way to represent navigation hierarchies in digital publications.
 class EPUBTableOfContentsParserImplementation: EPUBTableOfContentsParser {
-
     /// Parses the NCX XML document to extract the complete navigation hierarchy.
     ///
     /// The parsing process:
@@ -81,7 +81,7 @@ class EPUBTableOfContentsParserImplementation: EPUBTableOfContentsParser {
             .all(withAttributes: ["name": "dtb=uid"])?
             .first?
             .attributes["content"]
-        
+
         // STEP 2: Create the root table of contents object
         // The NCX docTitle provides the overall publication title for navigation
         // This may differ from the dc:title in metadata if a shorter form is desired
@@ -91,19 +91,66 @@ class EPUBTableOfContentsParserImplementation: EPUBTableOfContentsParser {
             item: item, // Reference to the unique identifier for cross-document validation
             subTable: [] // Will be populated recursively with the navigation hierarchy
         )
-        
+
         // STEP 3: Recursively parse the navigation map to build the complete hierarchy
         // The navMap contains the root-level navPoints, each of which may contain
         // nested navPoints creating a tree structure for complex documents
         tableOfContents.subTable = evaluateChildren(from: xmlElement["navMap"])
-        
+
         return tableOfContents
     }
 
+    func parse(navtocUrl: URL) throws -> EPUBTableOfContents {
+        do {
+            let data = try Data(contentsOf: navtocUrl)
+
+            var options = AEXMLOptions()
+            options.parserSettings.shouldProcessNamespaces = true
+            let xmlDoc = try AEXMLDocument(xml: data, options: options)
+
+            guard let nav = xmlDoc.firstDescendant(where: { $0.name == "nav" && $0.attributes["epub:type"] == "toc" }) else {
+                throw EPUBParserError.tableOfContentsMissing
+            }
+
+            func evaluateChildren(xmlElement: AEXMLElement) -> [EPUBTableOfContents] {
+                guard let points = xmlElement["ol"]["li"].all else { return [] }
+
+                let subs: [EPUBTableOfContents] = points.compactMap { point in
+                    if let href = point["a"].attributes["href"] {
+                        let title = point["a"].value ?? "Untitled"
+                        let id = point["a"].attributes["id"]
+
+                        return EPUBTableOfContents(
+                            label: title,
+                            id: id ?? href,
+                            item: href,
+                            subTable: evaluateChildren(xmlElement: point)
+                        )
+                    }
+
+                    return nil
+                }
+
+                return subs
+            }
+
+            var tableOfContents = EPUBTableOfContents(
+                label: xmlDoc["head"]["title"].value ?? "",
+                id: "0",
+                item: "nav.xhtml",
+                subTable: []
+            )
+
+            tableOfContents.subTable = evaluateChildren(xmlElement: nav)
+
+            return tableOfContents
+        } catch {
+            throw EPUBParserError.tableOfContentsMissing
+        }
+    }
 }
 
 extension EPUBTableOfContentsParserImplementation {
-
     /// Recursively evaluates navigation points to build the hierarchical table of contents.
     ///
     /// This method processes `<navPoint>` elements within the NCX document, extracting:
@@ -133,35 +180,39 @@ extension EPUBTableOfContentsParserImplementation {
         // STEP 1: Get all navPoint elements from the current level
         // Return empty array if no navPoints exist (base case for recursion)
         guard let points = xmlElement["navPoint"].all else { return [] }
-        
+
         // STEP 2: Process each navPoint to create table of contents entries
         // This mapping operation transforms XML navPoint elements into our domain model
-        let subs: [EPUBTableOfContents] = points.map { point in
-            EPUBTableOfContents(
-                // Extract the display label from navLabel/text
-                // This is the text that will be shown in the table of contents UI
-                // Fallback to empty string for malformed NCX files
-                label: point["navLabel"]["text"].value ?? "",
-                
-                // Extract the unique ID attribute (required by NCX specification)
-                // Force unwrap is safe here because valid NCX files must have IDs
-                // Invalid NCX files should fail fast rather than continue with corrupted data
-                id: point.attributes["id"]!,
-                
-                // Extract the content source from the content element
-                // This href points to the actual XHTML content file, potentially with a fragment identifier
-                // The src attribute is required by NCX spec, so force unwrap is appropriate
-                item: point["content"].attributes["src"]!,
-                
-                // RECURSIVE STEP: Process any nested navPoints
-                // This is the core of the recursive algorithm - each navPoint can contain
-                // child navPoints, creating unlimited nesting depth for complex documents
-                // The recursion naturally handles the tree traversal and construction
-                subTable: evaluateChildren(from: point)
-            )
+        let subs: [EPUBTableOfContents] = points.compactMap { point in
+            if let id = point.attributes["id"], let item = point["content"].attributes["src"] {
+                let label = point["navLabel"]["text"].value ?? "UnTitled"
+
+                return EPUBTableOfContents(
+                    // Extract the display label from navLabel/text
+                    // This is the text that will be shown in the table of contents UI
+                    // Fallback to empty string for malformed NCX files
+                    label: label,
+
+                    // Extract the unique ID attribute (required by NCX specification)
+                    // Force unwrap is safe here because valid NCX files must have IDs
+                    // Invalid NCX files should fail fast rather than continue with corrupted data
+                    id: id,
+
+                    // Extract the content source from the content element
+                    // This href points to the actual XHTML content file, potentially with a fragment identifier
+                    // The src attribute is required by NCX spec, so force unwrap is appropriate
+                    item: item,
+
+                    // RECURSIVE STEP: Process any nested navPoints
+                    // This is the core of the recursive algorithm - each navPoint can contain
+                    // child navPoints, creating unlimited nesting depth for complex documents
+                    // The recursion naturally handles the tree traversal and construction
+                    subTable: evaluateChildren(from: point)
+                )
+            }
+            return nil
         }
-        
+
         return subs
     }
-
 }

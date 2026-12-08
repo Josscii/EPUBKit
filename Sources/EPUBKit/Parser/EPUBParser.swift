@@ -6,8 +6,8 @@
 //  Copyright © 2017 Witek Bobrowski. All rights reserved.
 //
 
-import Foundation
 import AEXML
+import Foundation
 
 /// The main parser class responsible for parsing EPUB documents.
 ///
@@ -30,23 +30,22 @@ import AEXML
 ///
 /// Conforms to EPUB 3.3 specification while maintaining EPUB 2 compatibility.
 public final class EPUBParser: EPUBParserProtocol {
-
     /// The XML element type used throughout parsing.
     /// AEXML provides a lightweight XML parsing solution.
     public typealias XMLElement = AEXMLElement
 
     /// Service for handling EPUB archive extraction.
     private let archiveService: EPUBArchiveService
-    
+
     /// Parser for spine element and reading order.
     private let spineParser: EPUBSpineParser
-    
+
     /// Parser for Dublin Core metadata elements.
     private let metadataParser: EPUBMetadataParser
-    
+
     /// Parser for manifest items and resources.
     private let manifestParser: EPUBManifestParser
-    
+
     /// Parser for NCX table of contents.
     private let tableOfContentsParser: EPUBTableOfContentsParser
 
@@ -80,10 +79,10 @@ public final class EPUBParser: EPUBParserProtocol {
         var manifest: EPUBManifest
         var spine: EPUBSpine
         var tableOfContents: EPUBTableOfContents
-        
+
         // Notify delegate that parsing has begun
         delegate?.parser(self, didBeginParsingDocumentAt: path)
-        
+
         do {
             // STEP 1: Handle both .epub files and pre-extracted directories
             // This flexibility allows the parser to work with both compressed archives
@@ -91,7 +90,7 @@ public final class EPUBParser: EPUBParserProtocol {
             // and scenarios where the EPUB content is already available as files
             var isDirectory: ObjCBool = false
             FileManager.default.fileExists(atPath: path.path, isDirectory: &isDirectory)
-            
+
             // Extract archive if it's a .epub file, otherwise use the directory directly
             // This design pattern allows the same parsing logic to work with both formats
             directory = isDirectory.boolValue ? path : try unzip(archiveAt: path)
@@ -121,34 +120,39 @@ public final class EPUBParser: EPUBParserProtocol {
             // The spine's 'toc' attribute references a manifest item ID
             // We use this to find the actual NCX file path in the manifest
             // This two-step lookup is required by the EPUB specification
-            guard let toc = spine.toc, let fileName = manifest.items[toc]?.path else {
+            if let toc = spine.toc, let fileName = manifest.items[toc]?.path {
+                let tableOfContentsElement = try contentService.tableOfContents(fileName)
+
+                tableOfContents = getTableOfContents(from: tableOfContentsElement)
+            } else if let path = manifest.items["nav"]?.path ?? manifest.items["toc"]?.path {
+                let tocURL = contentDirectory.appending(path: path)
+
+                tableOfContents = try tableOfContentsParser.parse(navtocUrl: tocURL)
+            } else {
                 throw EPUBParserError.tableOfContentsMissing
             }
-            let tableOfContentsElement = try contentService.tableOfContents(fileName)
 
-            tableOfContents = getTableOfContents(from: tableOfContentsElement)
             delegate?.parser(self, didFinishParsing: tableOfContents)
-        } catch let error {
+        } catch {
             // CRITICAL: Always notify delegate of failures for proper error handling
             // This ensures that any cleanup or error reporting can be performed
             delegate?.parser(self, didFailParsingDocumentAt: path, with: error)
             throw error
         }
-        
+
         // Notify delegate of successful completion
         delegate?.parser(self, didFinishParsingDocumentAt: path)
-        
+
         // Create and return the complete document with all parsed components
         return EPUBDocument(directory: directory, contentDirectory: contentDirectory,
                             metadata: metadata, manifest: manifest,
                             spine: spine, tableOfContents: tableOfContents)
     }
-
 }
 
 // MARK: - EPUBParsable Implementation
-extension EPUBParser: EPUBParsable {
 
+extension EPUBParser: EPUBParsable {
     /// Extracts an EPUB archive to a temporary directory.
     ///
     /// This method handles the decompression of .epub files, which are ZIP archives
@@ -223,5 +227,4 @@ extension EPUBParser: EPUBParsable {
         // to build the complete navigation hierarchy with unlimited nesting depth
         tableOfContentsParser.parse(xmlElement)
     }
-
 }

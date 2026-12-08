@@ -7,7 +7,7 @@
 //
 
 import Foundation
-import Zip
+import ZIPFoundation
 
 /// Protocol defining the interface for EPUB archive extraction operations.
 ///
@@ -32,16 +32,15 @@ protocol EPUBArchiveService {
 /// The service uses the Zip library to handle the extraction process and ensures that
 /// files with the `.epub` extension are recognized as valid ZIP archives.
 class EPUBArchiveServiceImplementation: EPUBArchiveService {
-
     /// Initializes the archive service and registers the EPUB file extension.
     ///
     /// This ensures that the Zip library recognizes `.epub` files as valid ZIP archives
     /// for extraction operations.
-    init() {
-        // Register .epub as a custom file extension for the Zip library
-        // This is necessary because EPUB files don't have the standard .zip extension
-        Zip.addCustomFileExtension("epub")
-    }
+//    init() {
+    // Register .epub as a custom file extension for the Zip library
+    // This is necessary because EPUB files don't have the standard .zip extension
+//        Zip.addCustomFileExtension("epub")
+//    }
 
     /// Extracts the contents of an EPUB archive to a temporary directory.
     ///
@@ -57,11 +56,11 @@ class EPUBArchiveServiceImplementation: EPUBArchiveService {
     /// - Returns: The URL of the temporary directory containing the extracted contents.
     /// - Throws: `EPUBParserError.unzipFailed` wrapping the underlying extraction error.
     func unarchive(archive url: URL) throws -> URL {
-        var destination: URL
+        var destination = URL.temporaryDirectory.appending(path: url.deletingPathExtension().lastPathComponent)
         do {
             // Use Zip library's quick extraction method
             // This extracts all contents to a system-managed temporary directory
-            destination = try Zip.quickUnzipFile(url)
+            try FileManager.default.unzipItem(at: url, to: destination)
         } catch {
             // Wrap the underlying error in our domain-specific error type
             // This provides better context about what operation failed
@@ -69,5 +68,4 @@ class EPUBArchiveServiceImplementation: EPUBArchiveService {
         }
         return destination
     }
-
 }

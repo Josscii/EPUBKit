@@ -6,9 +6,10 @@ let package = Package(
     name: "EPUBKit",
     
     platforms: [
-        .macOS(.v10_13),
-        .iOS(.v12),
-        .tvOS(.v12)
+        .macOS(.v13),
+        .iOS(.v17),
+        .macCatalyst(.v17),
+        .tvOS(.v17)
     ],
     
     products: [
@@ -16,20 +17,14 @@ let package = Package(
     ],
     
     dependencies: [
-        .package(
-            url: "https://github.com/tadija/AEXML",
-            from: "4.7.0"
-        ),
-        .package(
-            url: "https://github.com/marmelroy/Zip",
-            from: "2.1.2"
-        )
+        .package(url: "https://github.com/tadija/AEXML.git", from: "4.7.0"),
+        .package(url: "https://github.com/weichsel/ZIPFoundation.git", .upToNextMajor(from: "0.9.0"))
     ],
     
     targets: [
         .target(
             name: "EPUBKit",
-            dependencies: ["AEXML", "Zip"]
+            dependencies: ["AEXML"]
         ),
         .testTarget(
             name: "EPUBKitTests",
